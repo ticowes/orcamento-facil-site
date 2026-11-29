@@ -711,12 +711,15 @@ Remover logo
             #pontosModelos button[aria-current="true"]::before { background:currentColor; }
             #nomeModelo { text-align:center; margin:8px 0; }
             @media (max-width:350px) { .navegacao-modelos button { width:24px; } }
-            #previewConteudo { display:grid; gap:20px; justify-items:start; }
-            #previewConteudo .pagina-cliente {
+            #previewCliente { position:relative; }
+            #previewCliente.troca-de-folha { overflow:hidden; }
+            :is(#previewConteudo,.folha-saindo) { display:grid; gap:20px; justify-items:start; }
+            .folha-saindo { position:absolute; inset:0 0 auto; pointer-events:none; }
+            :is(#previewConteudo,.folha-saindo) .pagina-cliente {
                 outline:1px solid #a5a4a4;
                 zoom:var(--escala-previa, 1);
             }
-            #previewConteudo .pagina-cliente::after {
+            :is(#previewConteudo,.folha-saindo) .pagina-cliente::after {
                 content:"";
                 position:absolute;
                 inset:0;
@@ -2094,19 +2097,25 @@ function configurarModelos(modelos, precos, calcularPreco){
     atualizarPrecoEModelo();
 }
 
-function selecionarModelo(id){
+function selecionarModelo(id, direcao, deslocamento = 0){
     if(id === modeloSelecionado || previaAmpliada()) return;
+    interromperTrocaDeFolha();
+    const anterior = catalogoModelos.findIndex(modelo => modelo.id === modeloSelecionado);
+    const destino = catalogoModelos.findIndex(modelo => modelo.id === id);
+    const folhaSaindo = movimentoReduzido.matches || !superficieModelos.childElementCount
+        ? null : superficieModelos.cloneNode(true);
     modeloSelecionado = id;
     atualizarPreview();
     const secao = document.getElementById("secaoPrevia");
     if(secao.getBoundingClientRect().top < 0) secao.scrollIntoView({ block:"start" });
+    if(folhaSaindo) deslizarFolhas(folhaSaindo, direcao ?? Math.sign(destino - anterior), deslocamento);
 }
 
-function navegarModelo(direcao){
+function navegarModelo(direcao, deslocamento = 0){
     const indice = catalogoModelos.findIndex(modelo => modelo.id === modeloSelecionado);
     if(indice < 0) return;
     const proximo = (indice + direcao + catalogoModelos.length) % catalogoModelos.length;
-    selecionarModelo(catalogoModelos[proximo].id);
+    selecionarModelo(catalogoModelos[proximo].id, direcao, deslocamento);
 }
 
 function atualizarPrecoEModelo(){
@@ -2257,7 +2266,46 @@ function paginarPreviewCliente(html){
 const previewCliente = document.getElementById("previewCliente");
 const superficieModelos = document.getElementById("previewConteudo");
 const viewportDaPrevia = window.visualViewport;
+const movimentoReduzido = window.matchMedia("(prefers-reduced-motion: reduce)");
 let inicioGestoModelo;
+let limparTrocaDeFolha;
+
+function interromperTrocaDeFolha(){
+    limparTrocaDeFolha?.();
+    superficieModelos.style.transform = "";
+    previewCliente.classList.remove("troca-de-folha");
+}
+
+function deslizarFolhas(saindo, direcao, deslocamento){
+    const largura = previewCliente.clientWidth;
+    const distancia = largura * direcao;
+    const inicio = Math.abs(deslocamento) <= largura ? deslocamento : -distancia;
+    const quadro = x => ({ transform:`translateX(${x}px)` });
+    const opcoes = { duration:300, easing:"cubic-bezier(.23,.65,.34,1)" };
+    saindo.removeAttribute("id");
+    saindo.style.transform = "";
+    saindo.className = "folha-saindo";
+    saindo.setAttribute("aria-hidden", "true");
+    saindo.inert = true;
+    previewCliente.classList.add("troca-de-folha");
+    previewCliente.append(saindo);
+    const entrada = superficieModelos.animate([quadro(distancia + inicio), quadro(0)], opcoes);
+    const saida = saindo.animate([quadro(inicio), quadro(-distancia)], opcoes);
+    limparTrocaDeFolha = () => {
+        limparTrocaDeFolha = undefined;
+        entrada.cancel();
+        saida.cancel();
+        saindo.remove();
+        previewCliente.classList.remove("troca-de-folha");
+    };
+    entrada.onfinish = limparTrocaDeFolha;
+}
+
+function cancelarGestoModelo(){
+    if(!inicioGestoModelo) return;
+    inicioGestoModelo = undefined;
+    interromperTrocaDeFolha();
+}
 
 function previaAmpliada(){
     return (viewportDaPrevia?.scale ?? 1) > 1.01;
@@ -2265,7 +2313,10 @@ function previaAmpliada(){
 
 function sincronizarZoomDaPrevia(){
     const ampliada = previaAmpliada();
-    if(ampliada) inicioGestoModelo = undefined;
+    if(ampliada){
+        cancelarGestoModelo();
+        interromperTrocaDeFolha();
+    }
     superficieModelos.classList.toggle("previa-ampliada", ampliada);
     document.querySelectorAll(".navegacao-modelos button").forEach(botao => { botao.disabled = ampliada; });
 }
@@ -2273,22 +2324,37 @@ function sincronizarZoomDaPrevia(){
 viewportDaPrevia?.addEventListener("resize", sincronizarZoomDaPrevia);
 window.addEventListener("pageshow", sincronizarZoomDaPrevia);
 document.addEventListener("pointerdown", evento => {
-    if(evento.pointerType === "touch" && !evento.isPrimary) inicioGestoModelo = undefined;
+    if(evento.pointerType === "touch" && !evento.isPrimary) cancelarGestoModelo();
 }, { capture:true });
 superficieModelos.addEventListener("pointerdown", evento => {
     if(!evento.isPrimary || evento.button !== 0 || previaAmpliada()) return;
+    interromperTrocaDeFolha();
     inicioGestoModelo = { id:evento.pointerId, x:evento.clientX, y:evento.clientY };
     superficieModelos.setPointerCapture(evento.pointerId);
+});
+superficieModelos.addEventListener("pointermove", evento => {
+    const gesto = inicioGestoModelo;
+    if(gesto?.id !== evento.pointerId || previaAmpliada() || movimentoReduzido.matches) return;
+    const dx = evento.clientX - gesto.x;
+    const dy = evento.clientY - gesto.y;
+    if(!gesto.horizontal && (Math.abs(dx) < 8 || Math.abs(dx) <= 1.25 * Math.abs(dy))) return;
+    gesto.horizontal = true;
+    gesto.deslocamento = Math.max(-previewCliente.clientWidth, Math.min(previewCliente.clientWidth, dx));
+    previewCliente.classList.add("troca-de-folha");
+    superficieModelos.style.transform = `translateX(${gesto.deslocamento}px)`;
 });
 superficieModelos.addEventListener("pointerup", evento => {
     if(inicioGestoModelo?.id !== evento.pointerId) return;
     const dx = evento.clientX - inicioGestoModelo.x;
     const dy = evento.clientY - inicioGestoModelo.y;
+    const deslocamento = inicioGestoModelo.deslocamento || 0;
     inicioGestoModelo = undefined;
-    if(!previaAmpliada() && Math.abs(dx) >= 45 && Math.abs(dx) > 1.25 * Math.abs(dy)) navegarModelo(dx < 0 ? 1 : -1);
+    if(!previaAmpliada() && Math.abs(dx) >= 45 && Math.abs(dx) > 1.25 * Math.abs(dy)){
+        navegarModelo(dx < 0 ? 1 : -1, deslocamento);
+    } else interromperTrocaDeFolha();
 });
-superficieModelos.addEventListener("pointercancel", () => { inicioGestoModelo = undefined; });
-superficieModelos.addEventListener("lostpointercapture", () => { inicioGestoModelo = undefined; });
+superficieModelos.addEventListener("pointercancel", cancelarGestoModelo);
+superficieModelos.addEventListener("lostpointercapture", cancelarGestoModelo);
 new ResizeObserver(() => {
     const larguraA4 = 210 * 96 / 25.4;
     previewCliente.style.setProperty("--escala-previa", Math.min(1, previewCliente.clientWidth / larguraA4));
