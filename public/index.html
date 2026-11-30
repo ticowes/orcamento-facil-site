@@ -348,26 +348,62 @@ button {
         <button type="button" id="abrirRascunho" disabled>Abrir rascunho</button>
     </div>
     <p class="estado-local" id="estadoRascunho" role="status"></p>
+    <p class="estado-local" id="avisoRascunhosLocais">Os rascunhos ficam salvos neste navegador. Se os dados deste site forem apagados, os rascunhos também serão apagados.</p>
+    <dialog id="listaRascunhos" aria-labelledby="tituloListaRascunhos">
+        <h2 id="tituloListaRascunhos">Rascunhos salvos</h2>
+        <label for="rascunhoEscolhido">Selecione um rascunho</label>
+        <select id="rascunhoEscolhido"></select>
+        <div class="controles-locais">
+            <button type="button" id="usarRascunho">Usar</button>
+            <button type="button" id="apagarRascunho">Apagar</button>
+            <button type="button" onclick="this.closest('dialog').close()">Fechar</button>
+        </div>
+        <div id="confirmarApagarRascunho" hidden>
+            <p>Deseja apagar esse rascunho?</p>
+            <div class="controles-locais">
+                <button type="button" id="simApagarRascunho">Sim</button>
+                <button type="button" id="naoApagarRascunho">Não</button>
+            </div>
+        </div>
+        <p class="estado-local" id="estadoListaRascunhos" role="status"></p>
+    </dialog>
+    <dialog id="confirmarNovoOrcamento" aria-labelledby="tituloConfirmarNovo">
+        <h2 id="tituloConfirmarNovo">Começar um novo orçamento?</h2>
+        <div class="controles-locais">
+            <button type="button" id="salvarEIniciarNovo">Salvar rascunho e começar novo</button>
+            <button type="button" id="iniciarNovoSemSalvar">Começar novo sem salvar</button>
+            <button type="button" id="manterOrcamentoAtual" autofocus>Voltar ao orçamento atual</button>
+        </div>
+        <p class="estado-local" id="estadoNovoOrcamento" role="status"></p>
+    </dialog>
 </div>
 
 
     <!-- BLOCO 2 -->
     <div class="blocoPrincipal">
-        <h2>Dados da Empresa</h2>
+        <div class="cabecalho-empresa">
+            <h2>Dados da Empresa</h2>
+            <button type="button" id="alternarDadosEmpresa" aria-controls="camposPerfilEmpresa" aria-expanded="true" aria-label="Minimizar dados da empresa">▴</button>
+        </div>
         <style>
             .controles-locais { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:12px 0 6px; }
             .controles-locais button,.controles-locais select { box-sizing:border-box; min-height:44px; max-width:100%; padding:7px 12px; }
             .controles-locais select { width:min(100%, 22em); }
             .estado-local { margin:0 0 16px; font-size:.875rem; }
             .estado-local:empty { display:none; }
+            .editor-area #avisoRascunhosLocais { display:none; }
+            #listaRascunhos,#confirmarNovoOrcamento { box-sizing:border-box; width:min(34rem, calc(100% - 24px)); border:0; border-radius:8px; padding:20px; }
+            #listaRascunhos select { width:100%; min-height:44px; }
+            .cabecalho-empresa { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+            #alternarDadosEmpresa { min-height:44px; min-width:44px; color:#ddd; background:#222; border:0; border-radius:4px; cursor:pointer; }
         </style>
         <div class="controles-locais">
             <label for="perfilEmpresa">Perfil da empresa</label>
             <select id="perfilEmpresa" disabled></select>
-            <button type="button" id="alternarPerfil" disabled>Usar perfil</button>
-            <button type="button" id="salvarPerfil" disabled>Salvar neste perfil</button>
         </div>
         <p class="estado-local" id="estadoPerfil" role="status"></p>
+        <div id="camposPerfilEmpresa">
+            <button type="button" id="salvarPerfil" disabled>Salvar neste perfil</button>
 
 Nome:
 <input type="text" id="empresa_nome"><br><br>
@@ -428,6 +464,7 @@ Remover logo
 
 <div id="previewLogoContainer" style="margin-top:10px;"></div>
 
+</div>
 </div>
     
     <!-- BLOCO 3 -->
@@ -860,7 +897,7 @@ window.onload = function(){
     const salvo = localStorage.getItem("orcamentoFacil_" + idSessao);
     restaurarOrcamento(salvo ? JSON.parse(salvo) : null);
     validade_dias.addEventListener("input", atualizarVencimento);
-    prepararDadosLocais();
+    prepararDadosLocais(!!salvo);
 };
 
 function restaurarOrcamento(dados){
@@ -2782,6 +2819,7 @@ async function gerarPDFs(){
             modeloId: modelo.id,
             precoExibido: cupom ? 0 : calcularPrecoGeracao(modelo, temLogo)
         };
+        const referenciaRascunho = rascunhoAtual();
         if(cupom){
             documento.cupom = cupom;
             const { pedidoId, tokenDownload } = await pedidoParaCupom(documento);
@@ -2795,6 +2833,7 @@ async function gerarPDFs(){
         const data = await resp.json();
         if(resp.status === 409 || (cupom && resp.status < 500 && !resp.ok)) throw new Error(data.error);
         if(!resp.ok || !data.url) throw new Error("Não foi possível iniciar o pagamento. Tente novamente.");
+        associarRascunhoAoPedido(data.id || documento.pedidoId, referenciaRascunho);
         if(cupom) sessionStorage.removeItem("of-pedido-cupom");
         window.location.href = data.url;
     } catch(erro){
@@ -3020,11 +3059,7 @@ function reativarEventos(){
         });
 }
 
-function novoOrcamento(){
-
-    if(!confirm("O novo orçamento apagará todos os dados atuais")){
-        return;
-    }
+function reiniciarOrcamento(){
     campoCupom.value = "";
     limparCupom();
 
@@ -3060,8 +3095,9 @@ function novoOrcamento(){
     rt.value = 0;
     validade_dias.value = 30;
     if(perfilAplicado){
-        perfilAplicado.anterior = { campos:{ empresa_nome:"", empresa_doc:"", empresa_tel:"" } };
         if(perfisEmpresa[perfilAplicado.indice]) preencherPerfilEmpresa(perfisEmpresa[perfilAplicado.indice]);
+    } else {
+        restaurarLogo({});
     }
 
     document.getElementById("total").innerText = "0,00";

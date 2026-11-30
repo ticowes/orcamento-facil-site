@@ -33,3 +33,33 @@ function lerDadoLocal(chave){
 function gravarDadoLocal(chave, valor){
     return operarDadosLocais("readwrite", dados => dados.put(valor, chave));
 }
+
+async function operarRascunhos(alterar = () => {}){
+    const banco = await abrirBancoDadosLocais();
+    return new Promise((resolve, reject) => {
+        const transacao = banco.transaction("dados", "readwrite");
+        const dados = transacao.objectStore("dados");
+        const lista = dados.get("rascunhos");
+        const legado = dados.get("rascunho");
+        let resultado;
+        let falha;
+        legado.onsuccess = () => {
+            try {
+                const registros = lista.result || [];
+                if(!lista.result && legado.result){
+                    const { logoBase64, usarLogo, posicaoLogo, nomeLogo, perfilAplicado, ...dadosLegados } = legado.result.dados;
+                    for(const campo of ["empresa_nome", "empresa_doc", "empresa_tel"]) delete dadosLegados.camposFixos?.[campo];
+                    registros.push({ id:"legado", revisao:"legado", salvoEm:legado.result.salvoEm, dados:dadosLegados });
+                }
+                resultado = alterar(registros) ?? registros;
+                dados.put(registros, "rascunhos");
+                if(legado.result) dados.delete("rascunho");
+            } catch(erro) {
+                falha = erro;
+                transacao.abort();
+            }
+        };
+        transacao.oncomplete = () => resolve(resultado);
+        transacao.onabort = () => reject(falha || transacao.error);
+    });
+}

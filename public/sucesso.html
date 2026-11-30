@@ -27,16 +27,60 @@
             <p id="detalhe-download">Estamos reunindo o orçamento do cliente e o controle interno em um arquivo ZIP.</p>
         </div>
         <div class="acoes-download">
+            <div id="opcaoApagarRascunho" hidden>
+                <p>Deseja apagar o rascunho deste orçamento?</p>
+                <button type="button" id="apagarRascunhoPedido">Sim, apagar</button>
+                <button type="button" id="manterRascunhoPedido">Não, manter</button>
+            </div>
+            <p id="estadoRascunhoPedido" role="status" hidden></p>
             <button type="button" id="baixar" hidden>Baixar novamente</button>
             <a id="voltar" href="./">Voltar para o Orçamento Fácil</a>
         </div>
     </section>
 </main>
 
+<script src="./dados-locais.js"></script>
 <script>
 const MAX_DOWNLOADS = 3;
 const botaoBaixar = document.getElementById("baixar");
 const carregando = document.getElementById("carregando");
+
+async function oferecerExclusaoDoRascunho(id){
+    const chave = "of-rascunho-pedido-" + id;
+    const referencia = JSON.parse(sessionStorage.getItem(chave));
+    if(!referencia) return;
+    sessionStorage.removeItem(chave);
+    const corresponde = registro => registro.id === referencia.id && registro.revisao === referencia.revisao;
+    if(!(await operarRascunhos()).some(corresponde)) return;
+
+    const opcoes = document.getElementById("opcaoApagarRascunho");
+    const apagar = document.getElementById("apagarRascunhoPedido");
+    const manter = document.getElementById("manterRascunhoPedido");
+    opcoes.hidden = false;
+    manter.onclick = () => { opcoes.hidden = true; };
+    apagar.onclick = async () => {
+        apagar.disabled = manter.disabled = true;
+        const estado = document.getElementById("estadoRascunhoPedido");
+        try {
+            const apagado = await operarRascunhos(registros => {
+                const indice = registros.findIndex(corresponde);
+                if(indice === -1) return false;
+                registros.splice(indice, 1);
+                return true;
+            });
+            if(apagado && sessionStorage.getItem("of-rascunho-ativo") === referencia.id){
+                sessionStorage.setItem("of-rascunho-apagado", referencia.id);
+            }
+            estado.textContent = apagado ? "Rascunho apagado." : "O rascunho já foi removido ou atualizado.";
+            opcoes.hidden = true;
+        } catch {
+            estado.textContent = "Não foi possível apagar o rascunho. Tente novamente.";
+        } finally {
+            estado.hidden = false;
+            apagar.disabled = manter.disabled = false;
+        }
+    };
+}
 
 function mostrarEstado(titulo, detalhe, emAndamento = false, acao = ""){
     document.getElementById("status-download").textContent = titulo;
@@ -103,6 +147,7 @@ function iniciar(){
                 false,
                 downloads + 1 < MAX_DOWNLOADS ? "Baixar novamente" : ""
             );
+            oferecerExclusaoDoRascunho(id).catch(() => {});
         } catch {
             mostrarEstado(
                 "O download não começou",

@@ -82,7 +82,7 @@ cancel_url:
 "https://orcamentofacil.app.br/"
 });
 
-res.json({url:session.url});
+res.json({url:session.url, id});
 
 }catch(err){
 if (err instanceof ErroCupom) return res.status(err.status).json({ error: err.message });
